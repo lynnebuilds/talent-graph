@@ -28,7 +28,10 @@ TASK_STORE: dict[str, dict] = {}
 
 
 class AssessmentSubmitRequest(BaseModel):
-    corpus_text: str = Field(..., description="案例标准参考语料文本")
+    corpus_text: Optional[str] = Field(
+        default="",
+        description="案例标准参考语料文本（可选；留空时兼容 V5 自动以讨论转录文本作为知识库）",
+    )
     discussion_text: str = Field(..., description="小组讨论转录文本 (包含发言人与时间戳)")
     group_id: Optional[str] = Field(default=None, description="讨论小组标识 (如 271_1)")
     corpus_id: Optional[str] = Field(default=None, description="题库语料标识")
@@ -66,11 +69,12 @@ async def run_assessment_task(
 
         # Stage 1 & 2: Pipeline 执行
         await pm.broadcast_progress(task_id, 40, "PIPELINE", "正在解析发言并执行全场互动与节点边剪枝匹配...")
+        has_corpus = bool((req.corpus_text or "").strip())
         pipeline_res = await runner.run(
-            corpus_text=req.corpus_text,
+            corpus_text=req.corpus_text or "",
             discussion_text=req.discussion_text,
             group_id=req.group_id or task_id,
-            corpus_id=req.corpus_id or "corpus_default",
+            corpus_id=req.corpus_id or (req.group_id or task_id if not has_corpus else "corpus_default"),
             title=req.title or "无领导小组讨论",
         )
 
@@ -105,9 +109,7 @@ async def submit_assessment(
     req: AssessmentSubmitRequest,
     background_tasks: BackgroundTasks,
 ):
-    """提交无领导小组讨论评测任务"""
-    if not req.corpus_text.strip():
-        raise HTTPException(status_code=400, detail="Corpus text cannot be empty.")
+    """提交无领导小组讨论评测任务（未提供 corpus_text 时自动回退使用 discussion_text 构建知识图谱）"""
     if not req.discussion_text.strip():
         raise HTTPException(status_code=400, detail="Discussion text cannot be empty.")
 

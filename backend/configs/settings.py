@@ -79,6 +79,14 @@ class Settings(BaseSettings):
         description="LLM 失败指数退避重试次数",
         ge=0,
     )
+    llm_thinking_mode: Literal["", "disabled", "enabled"] = Field(
+        default="",
+        description="LLM 思考模式控制: 空=透传默认 | disabled=显式关闭思考 | enabled=显式开启思考",
+    )
+    llm_reasoning_effort: str = Field(
+        default="",
+        description="思考强度档位(如 low / high / max；仅在非 disabled 且非空时透传)",
+    )
 
     # -------------------------------------------------------------------------
     # 2. 向量计算配置 (默认纯 CPU 本地 ONNX；可选通用 OpenAI 兼容 Embedding API)
@@ -206,6 +214,19 @@ class Settings(BaseSettings):
     def normalize_llm_provider(cls, v: object) -> str:
         text = str(v or "deepseek").strip().lower()
         return text or "deepseek"
+
+    @field_validator("llm_thinking_mode", mode="before")
+    @classmethod
+    def normalize_llm_thinking_mode(cls, v: object) -> str:
+        text = str(v or "").strip().lower()
+        if text in ("", "auto", "default", "none"):
+            return ""
+        return text
+
+    @field_validator("llm_reasoning_effort", mode="before")
+    @classmethod
+    def normalize_llm_reasoning_effort(cls, v: object) -> str:
+        return str(v or "").strip().lower()
 
     @field_validator("cors_origins", mode="before")
     @classmethod

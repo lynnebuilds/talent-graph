@@ -177,7 +177,29 @@ async def test_v5_hierarchy_and_cross_chunk_completion():
 @pytest.mark.asyncio
 async def test_cross_chunk_batches_interleave_c_and_d_and_root_restricted_to_c():
     """P0-8/P0-9 回归：>60 节点跨块补边批次必须同时包含 c 与 d；is_root 仅限 c 节点；显式 sub_type 合并生效"""
+    from unittest.mock import patch
+
+    import numpy as np
+
     from src.knowledge.extractor import CrossChunkArcItem, CrossChunkArcPayload, ExtractedNode
+
+    class _ExactOrthogonalEmbedding:
+        """确定性正交向量桩：同名节点余弦=1.0，不同名合成节点余弦=0.0（避免真实 BGE 将“编号1/编号2”合成词误合并）"""
+
+        def __init__(self) -> None:
+            self._index: dict[str, int] = {}
+
+        def embed_text(self, text: str) -> np.ndarray:
+            idx = self._index.setdefault(text, len(self._index))
+            vec = np.zeros(128, dtype=np.float32)
+            vec[idx % 128] = 1.0
+            return vec
+
+        def embed_texts(self, texts: list[str]) -> np.ndarray:
+            return np.vstack([self.embed_text(t) for t in texts])
+
+        def compute_similarity(self, query_vec: np.ndarray, doc_vecs: list[np.ndarray]) -> np.ndarray:
+            return np.array([float(np.dot(query_vec, dv)) for dv in doc_vecs], dtype=np.float32)
 
     # 构造 70 个三级节点（35 c + 35 d）+ 2 个 u，验证跨块补边批次不会把 c 和 d 隔离开
     c_nodes = [
@@ -219,7 +241,8 @@ async def test_cross_chunk_batches_interleave_c_and_d_and_root_restricted_to_c()
     mock_llm.chat_json = AsyncMock(side_effect=fake_chat_json)
     extractor = StandardGraphExtractor(llm_client=mock_llm)
 
-    graph, chunks_map = extractor._merge_extracted_payloads([p1, p2], corpus_id="big", corpus_hash="h")
+    with patch("src.knowledge.extractor.get_embedding_engine", return_value=_ExactOrthogonalEmbedding()):
+        graph, chunks_map = extractor._merge_extracted_payloads([p1, p2], corpus_id="big", corpus_hash="h")
     # d 节点不允许成为 is_root，指向 d1 的因果边保留
     d1 = graph.get_node("d1")
     assert d1 is not None and not d1.is_root

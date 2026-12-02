@@ -117,6 +117,21 @@ class LLMClient:
             max_retries=0,  # 使用自定义智能指数退避重试
         )
 
+    def _build_extra_body(self) -> Optional[Dict[str, Any]]:
+        """根据配置构造透传扩展参数（如 DeepSeek thinking 开关与 reasoning_effort 档位）"""
+        mode = self.settings.llm_thinking_mode
+        effort = self.settings.llm_reasoning_effort
+        if mode == "disabled":
+            return {"thinking": {"type": "disabled"}}
+        if mode == "enabled":
+            extra: Dict[str, Any] = {"thinking": {"type": "enabled"}}
+            if effort:
+                extra["reasoning_effort"] = effort
+            return extra
+        if effort:
+            return {"reasoning_effort": effort}
+        return None
+
     async def _call_with_retry(
         self,
         client: AsyncOpenAI,
@@ -128,15 +143,19 @@ class LLMClient:
     ) -> str:
         retries = self.settings.llm_max_retries
         start_time = time.perf_counter()
+        extra_body = self._build_extra_body()
 
         for attempt in range(retries + 1):
             try:
-                response = await client.chat.completions.create(
-                    model=target_model,
-                    messages=messages,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                )
+                request_kwargs: Dict[str, Any] = {
+                    "model": target_model,
+                    "messages": messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                }
+                if extra_body is not None:
+                    request_kwargs["extra_body"] = extra_body
+                response = await client.chat.completions.create(**request_kwargs)
                 content = response.choices[0].message.content or ""
                 latency = time.perf_counter() - start_time
                 self.total_latency_seconds += latency

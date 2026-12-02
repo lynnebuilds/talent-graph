@@ -187,3 +187,53 @@ async def test_singleton_reuse_log_redaction_and_safe_close(monkeypatch):
         with pytest.raises(RuntimeError, match="boom"):
             await client.close()
     fb_close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_llm_client_thinking_mode_extra_body():
+    """验证 LLM_THINKING_MODE 与 LLM_REASONING_EFFORT 正确构造并透传 extra_body"""
+    mock_completion = MagicMock()
+    mock_choice = MagicMock()
+    mock_choice.message.content = "ok"
+    mock_completion.choices = [mock_choice]
+
+    # 1. 默认空模式：不传 extra_body，保持原生行为
+    c_default = LLMClient(Settings(_env_file=None, deepseek_api_key="mock_key"))
+    create_default = AsyncMock(return_value=mock_completion)
+    with patch.object(c_default._client.chat.completions, "create", new=create_default):
+        await c_default.chat_text("hi")
+    assert "extra_body" not in create_default.call_args.kwargs
+    await c_default.close()
+
+    # 2. disabled 模式：显式传 thinking.type=disabled 且不附带 reasoning_effort
+    c_disabled = LLMClient(
+        Settings(
+            _env_file=None,
+            deepseek_api_key="mock_key",
+            llm_thinking_mode="DISABLED",
+            llm_reasoning_effort="high",
+        )
+    )
+    create_disabled = AsyncMock(return_value=mock_completion)
+    with patch.object(c_disabled._client.chat.completions, "create", new=create_disabled):
+        await c_disabled.chat_text("hi")
+    assert create_disabled.call_args.kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
+    await c_disabled.close()
+
+    # 3. enabled + low 档：同时透传 thinking.type=enabled 与 reasoning_effort=low
+    c_enabled = LLMClient(
+        Settings(
+            _env_file=None,
+            deepseek_api_key="mock_key",
+            llm_thinking_mode="enabled",
+            llm_reasoning_effort="LOW",
+        )
+    )
+    create_enabled = AsyncMock(return_value=mock_completion)
+    with patch.object(c_enabled._client.chat.completions, "create", new=create_enabled):
+        await c_enabled.chat_text("hi")
+    assert create_enabled.call_args.kwargs["extra_body"] == {
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "low",
+    }
+    await c_enabled.close()

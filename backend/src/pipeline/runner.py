@@ -78,7 +78,7 @@ class PipelineRunner:
 
     async def run(
         self,
-        corpus_text: str,
+        corpus_text: Optional[str],
         discussion_text: str,
         group_id: str = "default_group",
         corpus_id: str = "default_corpus",
@@ -87,18 +87,27 @@ class PipelineRunner:
     ) -> PipelineResult:
         """
         运行完整 Pipeline：
-        1. 获取/提取标准图谱 (带 0s 缓存)
+        1. 获取/提取标准图谱 (带 0s 缓存；若未提供专家参考语料，兼容 V5 自动以讨论转录稿作为知识库)
         2. 清洗讨论文本
         3. 提取全场人际互动网络
         4. 并发匹配所有人言论节点
         5. 并发校验所有人的逻辑因果边
         """
         start_time = time.perf_counter()
+        effective_corpus_text = (corpus_text or "").strip()
+        if not effective_corpus_text:
+            logger.info(
+                "No reference corpus provided; falling back to discussion transcript as knowledge corpus (V5 compatibility)."
+            )
+            effective_corpus_text = discussion_text
+            if corpus_id == "default_corpus" and group_id:
+                corpus_id = group_id
+
         logger.info(f"🚀 [PIPELINE START] Processing group={group_id}, corpus={corpus_id}")
 
         # Step 1: 加载标准图谱 (若已存在则 0 秒返回)
         standard_graph = await self.cache_manager.get_or_extract(
-            corpus_text=corpus_text,
+            corpus_text=effective_corpus_text,
             corpus_id=corpus_id,
             title=title,
             force_refresh=force_refresh_corpus,
@@ -152,26 +161,29 @@ class PipelineRunner:
 
     async def run_files(
         self,
-        corpus_path: Union[str, Path],
+        corpus_path: Optional[Union[str, Path]],
         discussion_path: Union[str, Path],
         group_id: Optional[str] = None,
         corpus_id: Optional[str] = None,
         title: str = "无领导小组讨论",
         force_refresh_corpus: bool = False,
     ) -> PipelineResult:
-        c_path = Path(corpus_path)
         d_path = Path(discussion_path)
-
-        if not c_path.exists():
-            raise FileNotFoundError(f"Corpus file not found: {c_path}")
         if not d_path.exists():
             raise FileNotFoundError(f"Discussion file not found: {d_path}")
 
-        c_text = DiscussionParser.read_text_with_fallback(c_path)
         d_text = DiscussionParser.read_text_with_fallback(d_path)
-
         gid = group_id or d_path.stem
-        cid = corpus_id or c_path.stem
+
+        if corpus_path is None:
+            c_text = ""
+            cid = corpus_id or d_path.stem
+        else:
+            c_path = Path(corpus_path)
+            if not c_path.exists():
+                raise FileNotFoundError(f"Corpus file not found: {c_path}")
+            c_text = DiscussionParser.read_text_with_fallback(c_path)
+            cid = corpus_id or (c_path.stem if c_text.strip() else d_path.stem)
 
         return await self.run(
             corpus_text=c_text,
@@ -185,7 +197,7 @@ class PipelineRunner:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run Talent Graph Pipeline")
-    parser.add_argument("--corpus", required=True, help="Path to corpus.txt")
+    parser.add_argument("--corpus", required=False, default=None, help="Path to corpus.txt (optional; falls back to transcript)")
     parser.add_argument("--group", required=True, help="Path to group_*.txt transcript")
     parser.add_argument("--output", default="pipeline_result.json", help="Path to save result JSON")
     args = parser.parse_args()

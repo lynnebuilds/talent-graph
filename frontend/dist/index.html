@@ -62,8 +62,8 @@
       <div id="custom-input-panel" class="hidden space-y-3 mt-4 pt-4 border-t border-slate-100">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">案例标准参考语料 (Corpus Reference)</label>
-            <textarea id="input-corpus" rows="4" class="w-full p-2.5 text-xs rounded-xl border border-slate-200 font-mono focus:ring-2 focus:ring-indigo-500 focus:outline-none" placeholder="输入标准案例背景、事实与期望决策目标..."></textarea>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">案例标准参考语料 (Corpus Reference，可选)</label>
+            <textarea id="input-corpus" rows="4" class="w-full p-2.5 text-xs rounded-xl border border-slate-200 font-mono focus:ring-2 focus:ring-indigo-500 focus:outline-none" placeholder="输入标准案例背景、事实与期望决策目标（留空时自动以讨论记录作为知识库）..."></textarea>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 mb-1">小组讨论转录文本 (Group Transcript)</label>
@@ -486,8 +486,13 @@
 
     // Submit Assessment Button (Real-time WebSocket + REST)
     document.getElementById('btn-submit').onclick = async () => {
-      const corpusText = document.getElementById('input-corpus').value.trim() || "某汽车制造企业计划在三年内推进新能源战略转型。核心事实与约束：现有燃油车产线折旧尚未完成，电池核心专利受制于供应商，研发经费上限为5亿元。期望决策：需在自主建厂与代工合资之间权衡，优先在18个月内推出首款混动SUV车型以实现效用最大化。";
-      const discussionText = document.getElementById('input-discussion').value.trim() || `说话人 1 00:01 各位好，今天我们讨论新能源战略转型方案。我建议优先讨论技术路线。\n说话人 2 00:15 我同意技术路线很关键，但受到5亿元预算约束，我认为应当考虑代工合资以降低初期资本开支。\n说话人 3 00:32 我赞成说话人2的观点。代工能确保在18个月内推出首款混动SUV，快速占领市场。\n说话人 4 00:48 可是如果电池专利受制于人，后期供应链风险如何解决？\n说话人 2 01:05 可以通过签订阶段性排他协议和共同研发来降低专利风险。\n说话人 3 01:22 赞同，这样既控制了成本又保障了交付时间。我们基本达成共识。`;
+      const rawCorpus = document.getElementById('input-corpus').value.trim();
+      const rawDiscussion = document.getElementById('input-discussion').value.trim();
+      const defaultCorpus = "某汽车制造企业计划在三年内推进新能源战略转型。核心事实与约束：现有燃油车产线折旧尚未完成，电池核心专利受制于供应商，研发经费上限为5亿元。期望决策：需在自主建厂与代工合资之间权衡，优先在18个月内推出首款混动SUV车型以实现效用最大化。";
+      const defaultDiscussion = `说话人 1 00:01 各位好，今天我们讨论新能源战略转型方案。我建议优先讨论技术路线。\n说话人 2 00:15 我同意技术路线很关键，但受到5亿元预算约束，我认为应当考虑代工合资以降低初期资本开支。\n说话人 3 00:32 我赞成说话人2的观点。代工能确保在18个月内推出首款混动SUV，快速占领市场。\n说话人 4 00:48 可是如果电池专利受制于人，后期供应链风险如何解决？\n说话人 2 01:05 可以通过签订阶段性排他协议和共同研发来降低专利风险。\n说话人 3 01:22 赞同，这样既控制了成本又保障了交付时间。我们基本达成共识。`;
+      const discussionText = rawDiscussion || defaultDiscussion;
+      // 兼容 V5：仅填写讨论记录而未提供参考语料时，留空交由后端自动以讨论记录作为知识库；两者皆空时才回退内置 Demo
+      const corpusText = rawCorpus || (rawDiscussion ? "" : defaultCorpus);
 
       const progressContainer = document.getElementById('progress-container');
       const progressStatus = document.getElementById('progress-status');

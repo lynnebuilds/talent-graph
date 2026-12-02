@@ -119,7 +119,12 @@ def prepare(
 
 @app.command(name="evaluate")
 def evaluate(
-    corpus: Path = typer.Option(..., "--corpus", "-c", help="案例参考答案文本路径"),
+    corpus: Optional[Path] = typer.Option(
+        None,
+        "--corpus",
+        "-c",
+        help="案例参考答案文本路径（可选；不提供时自动以讨论转录稿作为知识库）",
+    ),
     group: Path = typer.Option(..., "--group", "-g", help="小组讨论对话转录文本路径 (group_*.txt)"),
     title: str = typer.Option("无领导小组讨论", "--title", "-t", help="讨论场次标题"),
     export_pdf: bool = typer.Option(False, "--export-pdf", help="评估完成后导出每位候选人的 PDF 报告"),
@@ -128,9 +133,14 @@ def evaluate(
     ),
 ):
     """【一键评测】运行端到端评测流水线，输出 16 维量化画像与综合诊断报告"""
-    if not corpus.exists() or not group.exists():
-        console.print("[bold red]错误：输入语料或讨论文本文件不存在[/bold red]")
+    if not group.exists():
+        console.print(f"[bold red]错误：讨论转录文本文件不存在: {group}[/bold red]")
         raise typer.Exit(1)
+    if corpus is not None and not corpus.exists():
+        console.print(f"[bold red]错误：参考语料文件不存在: {corpus}[/bold red]")
+        raise typer.Exit(1)
+    if corpus is None:
+        console.print("[cyan]ℹ 未指定专家参考语料 (--corpus)，已兼容 V5 自动使用讨论转录稿作为知识库。[/cyan]")
 
     start_total = time.perf_counter()
     settings = get_settings()

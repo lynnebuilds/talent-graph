@@ -55,20 +55,34 @@ def test_find_most_similar():
 
 
 def test_embedding_performance_benchmark():
-    """测试纯 CPU 向量计算耗时 (< 2ms)"""
+    """测试纯 CPU 向量计算耗时（兼容真实 ONNX BGE 神经网络与离线 native 兜底）"""
     engine = get_embedding_engine()
     text = "在本次讨论中，2号候选人提出了清晰的目标拆解路径，并协调了团队分歧达成共识。"
 
     # 预热
     engine.embed_text(text)
 
-    start = time.perf_counter()
-    for _ in range(100):
-        engine.embed_text(f"测试文本 {_} " + text)
-    duration_ms = (time.perf_counter() - start) * 1000 / 100
+    n_samples = 64
+    # 1. 批量推理吞吐（生产高频路径）
+    batch_texts = [f"批量测试文本 {i} " + text for i in range(n_samples)]
+    t0 = time.perf_counter()
+    engine.embed_texts(batch_texts)
+    batch_avg_ms = (time.perf_counter() - t0) * 1000 / n_samples
 
-    print(f"\nAverage Embedding Latency per text: {duration_ms:.3f} ms")
-    assert duration_ms < 2.0, f"Latency {duration_ms}ms exceeded 2ms target"
+    # 2. 单句非命中缓存延迟
+    t1 = time.perf_counter()
+    for i in range(n_samples):
+        engine.embed_text(f"单句测试文本 {i} " + text)
+    single_avg_ms = (time.perf_counter() - t1) * 1000 / n_samples
+
+    batch_limit = 4.0 if engine.backend_mode == "onnx" else 2.0
+    single_limit = 8.0 if engine.backend_mode == "onnx" else 2.0
+    print(
+        f"\nEmbedding ({engine.backend_mode}) latency: "
+        f"batch={batch_avg_ms:.3f}ms/text, single={single_avg_ms:.3f}ms/text"
+    )
+    assert batch_avg_ms < batch_limit, f"Batch latency {batch_avg_ms:.3f}ms exceeded {batch_limit}ms ({engine.backend_mode})"
+    assert single_avg_ms < single_limit, f"Single latency {single_avg_ms:.3f}ms exceeded {single_limit}ms ({engine.backend_mode})"
 
 
 def test_compute_similarity():

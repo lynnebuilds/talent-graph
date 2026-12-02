@@ -237,4 +237,123 @@ async def test_run_assessment_task_uses_isolated_provider_without_mutating_globa
     assert TASK_STORE["task_iso_fail"]["status"] == "failed"
 
 
+@pytest.mark.asyncio
+async def test_pipeline_runner_falls_back_to_transcript_when_corpus_missing(tmp_path):
+    """V5 兼容：未提供专家参考语料时，PipelineRunner.run / run_files 自动使用讨论转录稿作为知识库"""
+    from src.knowledge.cache import GraphCacheManager
+    from src.models.discussion import InteractionNetwork
+    from src.models.graph import CandidateGraph, Node, StandardGraph
+    from src.pipeline.runner import PipelineRunner
+
+    transcript_text = "说话人 1 00:00 欢迎大家。\n说话人 2 00:10 我们应当优先建立导师制提升留存。\n"
+    group_file = tmp_path / "group_no_corpus.txt"
+    group_file.write_text(transcript_text, encoding="utf-8")
+
+    captured_calls = []
+
+    async def fake_get_or_extract(corpus_text: str, corpus_id: str, title: str, force_refresh: bool = False):
+        captured_calls.append({"corpus_text": corpus_text, "corpus_id": corpus_id, "title": title})
+        return StandardGraph(corpus_id=corpus_id, title=title, nodes=[Node(id="d1", name="建立导师制", type="d")], arcs=[])
+
+    mock_cache = MagicMock(spec=GraphCacheManager)
+    mock_cache.get_or_extract = AsyncMock(side_effect=fake_get_or_extract)
+    mock_llm = MagicMock(spec=LLMClient)
+
+    runner = PipelineRunner(llm_client=mock_llm, cache_manager=mock_cache)
+    runner.interaction_extractor.extract_interactions = AsyncMock(return_value=InteractionNetwork(speakers=["speaker_2"], edges=[]))
+    runner.node_matcher.match_nodes_for_all_speakers = AsyncMock(return_value={"speaker_2": CandidateGraph(speaker_id="speaker_2")})
+    runner.arc_verifier.verify_arcs_for_all_speakers = AsyncMock(return_value=None)
+
+    # 1. run() 传空 corpus_text 自动回退为 discussion_text
+    res1 = await runner.run(corpus_text="", discussion_text=transcript_text, group_id="g_fallback", title="无语料测试")
+    assert res1.corpus_id == "g_fallback"
+    assert captured_calls[0]["corpus_text"] == transcript_text
+    assert captured_calls[0]["corpus_id"] == "g_fallback"
+
+    # 2. run_files() 传 corpus_path=None 自动读取 discussion_path 并作为知识库
+    res2 = await runner.run_files(corpus_path=None, discussion_path=group_file, title="仅转录文件测试")
+    assert res2.corpus_id == "group_no_corpus"
+    assert captured_calls[1]["corpus_text"] == transcript_text
+    assert captured_calls[1]["corpus_id"] == "group_no_corpus"
+
+
+def test_submit_assessment_allows_empty_corpus_and_rejects_empty_discussion(client):
+    """V5 兼容：REST /submit 省略或传空 corpus_text 时放行并由流水线自动回退转录稿，discussion_text 为空仍报 400"""
+    from unittest.mock import patch
+
+    with patch("src.api.v1.assessment.run_assessment_task", new_callable=AsyncMock):
+        resp_omitted = client.post(
+            "/api/v1/assessment/submit",
+            json={
+                "discussion_text": "说话人 2 00:10 建议先明确核心目标。",
+                "group_id": "g_no_corpus",
+                "title": "无语料API测试",
+            },
+        )
+        assert resp_omitted.status_code == 200
+        assert resp_omitted.json()["task_id"].startswith("task_")
+
+        resp_blank = client.post(
+            "/api/v1/assessment/submit",
+            json={
+                "corpus_text": "   ",
+                "discussion_text": "说话人 2 00:10 建议先明确核心目标。",
+            },
+        )
+        assert resp_blank.status_code == 200
+
+        resp_no_disc = client.post(
+            "/api/v1/assessment/submit",
+            json={"corpus_text": "", "discussion_text": "   "},
+        )
+        assert resp_no_disc.status_code == 400
+
+
+def test_cli_evaluate_accepts_group_without_corpus(tmp_path):
+    """V5 兼容：cli.py evaluate 支持仅传 --group 而不传 --corpus"""
+    import sys
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from typer.testing import CliRunner
+
+    repo_root = str(Path(__file__).resolve().parents[2])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    import cli as cli_mod
+
+    group_file = tmp_path / "only_transcript.txt"
+    group_file.write_text("说话人 2 00:05 建议制定培训计划。\n", encoding="utf-8")
+
+    captured = {}
+
+    class DummyRunner:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def run_files(self, corpus_path, discussion_path, title=""):
+            captured["corpus_path"] = corpus_path
+            captured["discussion_path"] = discussion_path
+            return MagicMock()
+
+    class DummyReportGen:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def generate_report(self, _pipeline_res):
+            return MagicMock(task_id="task_cli_fallback", participants=[])
+
+    runner_cli = CliRunner()
+    with (
+        patch.object(cli_mod, "PipelineRunner", DummyRunner),
+        patch.object(cli_mod, "ReportGenerator", DummyReportGen),
+        patch.object(cli_mod.LLMClient, "close", new_callable=AsyncMock),
+    ):
+        result = runner_cli.invoke(cli_mod.app, ["evaluate", "--group", str(group_file), "--title", "无语料CLI测试"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["corpus_path"] is None
+    assert captured["discussion_path"] == group_file
+
+
 

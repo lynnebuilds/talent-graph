@@ -15,6 +15,8 @@ def test_default_settings_and_legacy_cleanup(monkeypatch):
     assert settings.deepseek_base_url == "https://api.deepseek.com/v1"
     assert settings.deepseek_model == "deepseek-flash"
     assert settings.llm_max_concurrency == 20
+    assert settings.llm_thinking_mode == ""
+    assert settings.llm_reasoning_effort == ""
     assert isinstance(settings.cors_origins, list)
 
     # 确认前司/历史冗余配置已彻底移除
