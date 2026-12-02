@@ -43,11 +43,17 @@ htmlcov/
 *.log
 logs/
 
-# Temporary runtime data & cache
+# Temporary runtime data, models & user inputs
 data/cache/*
 !data/cache/.gitkeep
 data/projects/*
 !data/projects/.gitkeep
+data/output/
+data/models/
+data/input/corpus/*
+!data/input/corpus/.gitkeep
+data/input/transcripts/*
+!data/input/transcripts/.gitkeep
 backend/data/cache/*
 backend/data/output/*
 
